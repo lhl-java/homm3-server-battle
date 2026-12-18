@@ -1,0 +1,11 @@
+/bin/
+/data/
+*.db
+*.db-wal
+*.db-shm
+coverage/
+*.out
+.env
+.env.*
+*.key
+*.pem
