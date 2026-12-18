@@ -28,15 +28,47 @@ const (
 	ElemFire  Element = "fire"
 )
 
+type OverworldNode struct {
+	NodeID     string `json:"node_id"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"` // town | mine | curio | altar | camp | boss
+	X          int    `json:"x"`    // 0..8
+	Y          int    `json:"y"`    // 0..4
+	OwnerTeam  int    `json:"owner_team"`
+	Cleared    bool   `json:"cleared"`
+	GoldIncome int    `json:"gold_income"`
+}
+
+type OverworldHero struct {
+	PlayerID       string `json:"player_id"`
+	DisplayName    string `json:"display_name"`
+	Team           int    `json:"team"`
+	Faction        string `json:"faction"`
+	NodeID         string `json:"node_id"`
+	X              int    `json:"x"`
+	Y              int    `json:"y"`
+	Mana           int    `json:"mana"`
+	MaxMana        int    `json:"max_mana"`
+	HeroLevel      int    `json:"hero_level"`
+	HeroXP         int    `json:"hero_xp"`
+	PendingLevelUp bool   `json:"pending_level_up"`
+	CosmeticSkin   string `json:"cosmetic_skin,omitempty"`
+}
+
 type HexUnit struct {
 	UnitID         string  `json:"unit_id"`
 	OwnerID        string  `json:"owner_id"`
-	Team           int     `json:"team"` // 1 = players, 2 = PVE/opponents
+	Team           int     `json:"team"` // 1 = allies / Team A, 2 = PVE AI / Team B
 	Name           string  `json:"name"`
 	Faction        string  `json:"faction"`
 	Tier           int     `json:"tier"`
 	Element        Element `json:"element"`
+	SpriteKey      string  `json:"sprite_key"`
 	IsRanged       bool    `json:"is_ranged"`
+	MoveRange      int     `json:"move_range"`
+	AttackRange    int     `json:"attack_range"`
+	StackCount     int     `json:"stack_count"`
+	HPPerUnit      int     `json:"hp_per_unit"`
 	Q              int     `json:"q"`
 	R              int     `json:"r"`
 	HP             int     `json:"hp"`
@@ -46,6 +78,8 @@ type HexUnit struct {
 	ResistPct      float64 `json:"resist_pct"` // Hard-capped at 0.75
 	CritRate       float64 `json:"crit_rate"`
 	Alive          bool    `json:"alive"`
+	HasActed       bool    `json:"has_acted"`
+	Retaliated     bool    `json:"retaliated"`
 	IsRescuing     bool    `json:"is_rescuing"`
 	DashOnCooldown bool    `json:"dash_on_cooldown"`
 	ExposedUntilMs int64   `json:"exposed_until_ms"`
@@ -57,13 +91,14 @@ type LevelChoice struct {
 	SkillID string `json:"skill_id"`
 	Name    string `json:"name"`
 	Branch  string `json:"branch"`
+	Desc    string `json:"desc"`
 }
 
 type CurioItem struct {
-	ItemID  string `json:"item_id"`
-	Name    string `json:"name"`
-	Cost    int    `json:"cost"`
-	Effect  string `json:"effect"`
+	ItemID string `json:"item_id"`
+	Name   string `json:"name"`
+	Cost   int    `json:"cost"`
+	Effect string `json:"effect"`
 }
 
 type BattleEvent struct {
@@ -71,36 +106,43 @@ type BattleEvent struct {
 	ActorID string `json:"actor_id"`
 	Target  string `json:"target,omitempty"`
 	Value   int    `json:"value,omitempty"`
+	Crit    bool   `json:"crit,omitempty"`
 	Detail  string `json:"detail"`
 }
 
-// RoomSnapshot uses flat arrays strictly compatible with Unity JsonUtility.
+// RoomSnapshot uses strictly flat arrays compatible with Unity JsonUtility.
 type RoomSnapshot struct {
-	RoomID          string             `json:"room_id"`
-	MatchID         string             `json:"match_id"`
-	Mode            string             `json:"mode"`
-	TemplateCode    string             `json:"template_code,omitempty"`
-	Round           int                `json:"round"`
-	Phase           string             `json:"phase"` // overworld_sync | hex_combat | settled
-	FeverStreak     int                `json:"fever_streak"`
-	FeverRoundsLeft int                `json:"fever_rounds_left"`
-	FeverTriggers   int                `json:"fever_triggers"`
-	MatchGold       int                `json:"match_gold"`
-	HostDLCIDs      []string           `json:"host_dlc_ids"`
-	Units           []HexUnit          `json:"units"`
-	Hazards         []ai.HazardZone    `json:"hazards"`
-	LevelChoices    []LevelChoice      `json:"level_choices"`
-	BanishedSkills  []string           `json:"banished_skills"`
-	RerollsLeft     int                `json:"rerolls_left"`
-	CurioShop       []CurioItem        `json:"curio_shop"`
-	MacroDirective  ai.MacroDirective  `json:"macro_directive"`
-	RecentEvents    []BattleEvent      `json:"recent_events"`
+	RoomID          string            `json:"room_id"`
+	MatchID         string            `json:"match_id"`
+	Mode            string            `json:"mode"` // pve_coop | pvp_duel | 2v2 | quick_duel
+	TemplateCode    string            `json:"template_code,omitempty"`
+	Round           int               `json:"round"`
+	Phase           string            `json:"phase"` // overworld_sync | hex_combat | settled
+	WinnerTeam      int               `json:"winner_team"`
+	FeverStreak     int               `json:"fever_streak"`
+	FeverRoundsLeft int               `json:"fever_rounds_left"`
+	FeverTriggers   int               `json:"fever_triggers"`
+	MatchGold       int               `json:"match_gold"`
+	GoldPerRound    int               `json:"gold_per_round"`
+	HostDLCIDs      []string          `json:"host_dlc_ids"`
+	OverworldNodes  []OverworldNode   `json:"overworld_nodes"`
+	OverworldHeroes []OverworldHero   `json:"overworld_heroes"`
+	Units           []HexUnit         `json:"units"`
+	Hazards         []ai.HazardZone   `json:"hazards"`
+	LevelChoices    []LevelChoice     `json:"level_choices"`
+	BanishedSkills  []string          `json:"banished_skills"`
+	RerollsLeft     int               `json:"rerolls_left"`
+	CurioShop       []CurioItem       `json:"curio_shop"`
+	MacroDirective  ai.MacroDirective `json:"macro_directive"`
+	RecentEvents    []BattleEvent     `json:"recent_events"`
 }
 
 type ClientAction struct {
-	Type      string `json:"type"` // move | attack | skill_combo | banish | reroll | skip_upgrade | buy_curio | altar_sacrifice | feint_punish | settle_debug
+	Type      string `json:"type"` // select_faction | overworld_move | recruit_stack | enter_hex_battle | move | attack | feint_punish | cast_spell | end_turn | pick_skill | banish | reroll | skip_upgrade | buy_curio | altar_sacrifice | settle_debug
 	UnitID    string `json:"unit_id,omitempty"`
 	TargetID  string `json:"target_id,omitempty"`
+	Faction   string `json:"faction,omitempty"`
+	NodeID    string `json:"node_id,omitempty"`
 	Q         int    `json:"q,omitempty"`
 	R         int    `json:"r,omitempty"`
 	SkillID   string `json:"skill_id,omitempty"`
@@ -111,7 +153,7 @@ type ClientAction struct {
 type Room struct {
 	mu          sync.Mutex
 	snap        RoomSnapshot
-	players     map[string]bool
+	players     map[string]int // playerID -> team (1 or 2)
 	aiAgents    map[string]*ai.FastBrainAgent
 	slowBrain   *ai.SlowBrain
 	enableLLM   bool
@@ -121,99 +163,261 @@ type Room struct {
 }
 
 var defaultSkillPool = []LevelChoice{
-	{SkillID: "sk_sword_array", Name: "太乙剑阵", Branch: "metal"},
-	{SkillID: "sk_phoenix_fire", Name: "离火丹炉", Branch: "fire"},
-	{SkillID: "sk_jade_shield", Name: "沧溟玉盾", Branch: "water"},
-	{SkillID: "sk_fortune_coin", Name: "聚宝金钱雨", Branch: "earth"},
-	{SkillID: "sk_wind_step", Name: "御风缩地", Branch: "wood"},
-	{SkillID: "sk_thunder_link", Name: "九霄引雷", Branch: "metal"},
+	{SkillID: "sk_sword_array", Name: "太乙剑阵", Branch: "metal", Desc: "全军攻击 +15%"},
+	{SkillID: "sk_phoenix_fire", Name: "离火丹炉", Branch: "fire", Desc: "暴击率 +10%"},
+	{SkillID: "sk_jade_shield", Name: "沧溟玉盾", Branch: "water", Desc: "全军生命上限 +18% 并回血"},
+	{SkillID: "sk_fortune_coin", Name: "聚宝金钱雨", Branch: "earth", Desc: "立即获得 180 金元宝"},
+	{SkillID: "sk_wind_step", Name: "御风缩地", Branch: "wood", Desc: "全军六边形机动 +1 格"},
+	{SkillID: "sk_thunder_link", Name: "九霄引雷", Branch: "metal", Desc: "法力上限 +30 并回满法力"},
+}
+
+func defaultOverworldNodes() []OverworldNode {
+	return []OverworldNode{
+		{NodeID: "node_town", Name: "仙山主城", Kind: "town", X: 1, Y: 2, OwnerTeam: 1, GoldIncome: 100},
+		{NodeID: "node_mine_n", Name: "北坡聚宝矿", Kind: "mine", X: 3, Y: 1, OwnerTeam: 0, GoldIncome: 120},
+		{NodeID: "node_mine_s", Name: "南溪金元矿", Kind: "mine", X: 3, Y: 3, OwnerTeam: 0, GoldIncome: 120},
+		{NodeID: "node_curio", Name: "新春奇货摊", Kind: "curio", X: 5, Y: 1, OwnerTeam: 0},
+		{NodeID: "node_altar", Name: "祈福高风险祭坛", Kind: "altar", X: 5, Y: 3, OwnerTeam: 0},
+		{NodeID: "node_camp", Name: "秘境妖卫营", Kind: "camp", X: 6, Y: 2, OwnerTeam: 2},
+		{NodeID: "node_boss", Name: "年兽玄甲大殿", Kind: "boss", X: 8, Y: 2, OwnerTeam: 2},
+	}
 }
 
 func NewRoom(roomID, mode, templateCode string, hostDLCIDs []string, slowBrain *ai.SlowBrain) *Room {
 	now := time.Now()
+	if mode == "" {
+		mode = "pve_coop"
+	}
 	r := &Room{
-		players:   make(map[string]bool),
+		players:   make(map[string]int),
 		aiAgents:  make(map[string]*ai.FastBrainAgent),
 		slowBrain: slowBrain,
 		enableLLM: true,
 		rng:       rand.New(rand.NewSource(now.UnixNano())),
 		startedAt: now,
 		snap: RoomSnapshot{
-			RoomID:       roomID,
-			MatchID:      fmt.Sprintf("match_%s_%d", roomID, now.Unix()),
-			Mode:         mode,
-			TemplateCode: templateCode,
-			Round:        1,
-			Phase:        "hex_combat",
-			MatchGold:    300,
-			HostDLCIDs:   append([]string(nil), hostDLCIDs...),
-			Units:        []HexUnit{},
+			RoomID:          roomID,
+			MatchID:         fmt.Sprintf("match_%s_%d", roomID, now.Unix()),
+			Mode:            mode,
+			TemplateCode:    templateCode,
+			Round:           1,
+			Phase:           "hex_combat",
+			MatchGold:       320,
+			GoldPerRound:    100,
+			HostDLCIDs:      append([]string(nil), hostDLCIDs...),
+			OverworldNodes:  defaultOverworldNodes(),
+			OverworldHeroes: []OverworldHero{},
+			Units:           []HexUnit{},
 			Hazards: []ai.HazardZone{
 				{ID: "hz_fire_1", Center: ai.Vec2{X: 5, Y: 3}, Radius: 1.5},
 			},
-			LevelChoices:   defaultSkillPool[:3],
+			LevelChoices:   append([]LevelChoice(nil), defaultSkillPool[:3]...),
 			BanishedSkills: []string{},
 			RerollsLeft:    1,
 			CurioShop: []CurioItem{
-				{ItemID: "curio_crit_scroll", Name: "招财暴击符（当局有效）", Cost: 120, Effect: "+15% crit"},
-				{ItemID: "curio_heal_gourd", Name: "回春玉葫芦（当局有效）", Cost: 100, Effect: "heal 35% HP"},
+				{ItemID: "curio_crit_scroll", Name: "招财暴击符（当局+15%暴击）", Cost: 120, Effect: "+15% crit"},
+				{ItemID: "curio_heal_gourd", Name: "回春玉葫芦（全军回复35%血）", Cost: 100, Effect: "heal 35% HP"},
+				{ItemID: "curio_mana_tea", Name: "清心仙茶（回复50法力）", Cost: 80, Effect: "+50 mana"},
 			},
 			RecentEvents: []BattleEvent{},
 		},
 	}
-	// Spawn default PVE enemy boss + archer squad on right side of 11x7 hex grid.
-	boss := HexUnit{
-		UnitID: "ai_boss_1", OwnerID: "ai", Team: 2, Name: "年兽玄甲统领", Faction: "kunlun", Tier: 7,
-		Element: ElemEarth, IsRanged: false, Q: 9, R: 3, HP: 420, MaxHP: 420, Attack: 48, Defense: 35, ResistPct: 0.15, CritRate: 0.10, Alive: true,
-	}
-	archer := HexUnit{
-		UnitID: "ai_archer_1", OwnerID: "ai", Team: 2, Name: "赤羽道童射手", Faction: "danxia", Tier: 4,
-		Element: ElemFire, IsRanged: true, Q: 10, R: 2, HP: 180, MaxHP: 180, Attack: 34, Defense: 15, ResistPct: 0.10, CritRate: 0.12, Alive: true,
-	}
-	r.snap.Units = append(r.snap.Units, boss, archer)
-	r.aiAgents[boss.UnitID] = &ai.FastBrainAgent{
-		UnitID: boss.UnitID, IsRanged: false, Personality: ai.PersonalityFeinter, FeintFreq: 0.65,
-		Pos: ai.Vec2{X: float64(boss.Q), Y: float64(boss.R)},
-	}
-	r.aiAgents[archer.UnitID] = &ai.FastBrainAgent{
-		UnitID: archer.UnitID, IsRanged: true, Personality: ai.PersonalityKiter, FeintFreq: 0.0,
-		Pos: ai.Vec2{X: float64(archer.Q), Y: float64(archer.R)},
+
+	if mode != "pvp_duel" && mode != "2v2" {
+		r.spawnDefaultPVEEnemiesLocked()
 	}
 	return r
 }
 
-// AddOrReconnectPlayer is idempotent so reconnecting players resume their exact hex unit state.
+func (r *Room) spawnDefaultPVEEnemiesLocked() {
+	enemies := []struct {
+		unit HexUnit
+		pers ai.Personality
+		fnt  float64
+	}{
+		{
+			unit: HexUnit{
+				UnitID: "ai_boss_1", OwnerID: "ai", Team: 2, Name: "年兽玄甲统领", Faction: "kunlun", Tier: 7,
+				Element: ElemEarth, SpriteKey: "boss_nianshou_general", IsRanged: false, MoveRange: 4, AttackRange: 1,
+				StackCount: 2, HPPerUnit: 210, Q: 9, R: 3, HP: 420, MaxHP: 420, Attack: 48, Defense: 35, ResistPct: 0.15, CritRate: 0.12, Alive: true,
+			},
+			pers: ai.PersonalityFeinter, fnt: 0.65,
+		},
+		{
+			unit: HexUnit{
+				UnitID: "ai_archer_1", OwnerID: "ai", Team: 2, Name: "赤羽道童射手", Faction: "danxia", Tier: 4,
+				Element: ElemFire, SpriteKey: "unit_danxia_phoenix", IsRanged: true, MoveRange: 3, AttackRange: 6,
+				StackCount: 6, HPPerUnit: 32, Q: 10, R: 1, HP: 192, MaxHP: 192, Attack: 34, Defense: 15, ResistPct: 0.10, CritRate: 0.12, Alive: true,
+			},
+			pers: ai.PersonalityKiter, fnt: 0.0,
+		},
+		{
+			unit: HexUnit{
+				UnitID: "ai_flanker_1", OwnerID: "ai", Team: 2, Name: "金蟾先锋队", Faction: "kunlun", Tier: 3,
+				Element: ElemWood, SpriteKey: "pet_golden_toad_spring", IsRanged: false, MoveRange: 4, AttackRange: 1,
+				StackCount: 8, HPPerUnit: 26, Q: 8, R: 5, HP: 208, MaxHP: 208, Attack: 30, Defense: 18, ResistPct: 0.08, CritRate: 0.10, Alive: true,
+			},
+			pers: ai.PersonalityFlanker, fnt: 0.35,
+		},
+	}
+	for _, e := range enemies {
+		r.snap.Units = append(r.snap.Units, e.unit)
+		r.aiAgents[e.unit.UnitID] = &ai.FastBrainAgent{
+			UnitID: e.unit.UnitID, IsRanged: e.unit.IsRanged, Personality: e.pers, FeintFreq: e.fnt,
+			Pos: ai.Vec2{X: float64(e.unit.Q), Y: float64(e.unit.R)},
+		}
+	}
+}
+
+// AddOrReconnectPlayer is idempotent so reconnecting players resume their exact multi-stack state.
 func (r *Room) AddOrReconnectPlayer(playerID, displayName, trialCosmetic string) (RoomSnapshot, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.players[playerID] {
+	if _, exists := r.players[playerID]; exists {
 		return r.cloneSnapshotLocked(), true
 	}
-	r.players[playerID] = true
-	row := 2 + (len(r.players) % 4)
-	unit := HexUnit{
-		UnitID:       "hero_" + playerID,
-		OwnerID:      playerID,
-		Team:         1,
-		Name:         displayName,
-		Faction:      "qingyun",
-		Tier:         6,
-		Element:      ElemMetal,
-		IsRanged:     false,
-		Q:            1,
-		R:            row,
-		HP:           320,
-		MaxHP:        320,
-		Attack:       52,
-		Defense:      28,
-		ResistPct:    0.10,
-		CritRate:     0.15,
-		Alive:        true,
-		CosmeticSkin: trialCosmetic,
+
+	team := 1
+	if (r.snap.Mode == "pvp_duel" || r.snap.Mode == "2v2") && len(r.players)%2 == 1 {
+		team = 2
 	}
-	r.snap.Units = append(r.snap.Units, unit)
-	r.pushEventLocked(BattleEvent{Type: "player_joined", ActorID: playerID, Detail: displayName + " 入阵"})
+	r.players[playerID] = team
+
+	startNode := "node_town"
+	ox, oy := 1, 2
+	if team == 2 {
+		startNode = "node_boss"
+		ox, oy = 8, 2
+	}
+	r.snap.OverworldHeroes = append(r.snap.OverworldHeroes, OverworldHero{
+		PlayerID:     playerID,
+		DisplayName:  displayName,
+		Team:         team,
+		Faction:      "qingyun",
+		NodeID:       startNode,
+		X:            ox,
+		Y:            oy,
+		Mana:         60,
+		MaxMana:      80,
+		HeroLevel:    1,
+		HeroXP:       0,
+		CosmeticSkin: trialCosmetic,
+	})
+	r.spawnFactionArmyForPlayerLocked(playerID, displayName, team, "qingyun", trialCosmetic)
+	r.pushEventLocked(BattleEvent{Type: "player_joined", ActorID: playerID, Detail: fmt.Sprintf("%s（阵营%d）率三路道兵入阵", displayName, team)})
 	return r.cloneSnapshotLocked(), false
+}
+
+func (r *Room) spawnFactionArmyForPlayerLocked(playerID, displayName string, team int, faction, cosmetic string) {
+	// Remove previous units owned by this player (if switching faction before combat moves)
+	kept := make([]HexUnit, 0, len(r.snap.Units))
+	for _, u := range r.snap.Units {
+		if u.OwnerID != playerID {
+			kept = append(kept, u)
+		}
+	}
+	r.snap.Units = kept
+
+	baseQ := 1
+	backQ := 0
+	if team == 2 {
+		baseQ = 9
+		backQ = 10
+	}
+	slotShift := (len(r.players) - 1) % 2
+	rowMid := 3 - slotShift
+
+	type stackSpec struct {
+		suffix    string
+		name      string
+		tier      int
+		elem      Element
+		sprite    string
+		ranged    bool
+		move      int
+		atkRange  int
+		count     int
+		hpPer     int
+		atk       int
+		def       int
+		crit      float64
+		q, row    int
+	}
+
+	var specs []stackSpec
+	switch faction {
+	case "danxia":
+		specs = []stackSpec{
+			{"", displayName + "·朱雀离火凤", 7, ElemFire, "unit_danxia_phoenix", true, 4, 6, 2, 175, 58, 28, 0.20, baseQ, rowMid},
+			{"_ranged", "火羽道童弩手", 3, ElemFire, "unit_penglai_archer", true, 3, 6, 8, 28, 36, 16, 0.14, backQ, clampInt(rowMid-2, 0, GridHeight-1)},
+			{"_front", "丹炉护法力士", 4, ElemWood, "pet_golden_toad_spring", false, 4, 1, 6, 48, 38, 28, 0.10, baseQ + dirTeam(team), clampInt(rowMid+1, 0, GridHeight-1)},
+		}
+	case "penglai":
+		specs = []stackSpec{
+			{"", displayName + "·沧溟仙君", 7, ElemWater, "hero_spring_caishen", false, 4, 1, 2, 190, 54, 34, 0.16, baseQ, rowMid},
+			{"_ranged", "蓬莱仙鹤弓手", 4, ElemWater, "unit_penglai_archer", true, 3, 6, 8, 30, 40, 18, 0.16, backQ, clampInt(rowMid-2, 0, GridHeight-1)},
+			{"_front", "寒玉玄冰卫", 3, ElemMetal, "pet_golden_toad_spring", false, 4, 1, 7, 44, 34, 30, 0.10, baseQ + dirTeam(team), clampInt(rowMid+1, 0, GridHeight-1)},
+		}
+	case "kunlun":
+		specs = []stackSpec{
+			{"", displayName + "·麒麟招财尊", 7, ElemEarth, "boss_nianshou_general", false, 4, 1, 2, 205, 56, 36, 0.20, baseQ, rowMid},
+			{"_ranged", "招财爆竹投石手", 3, ElemFire, "unit_danxia_phoenix", true, 3, 6, 7, 30, 38, 18, 0.15, backQ, clampInt(rowMid-2, 0, GridHeight-1)},
+			{"_front", "三足金蟾重卫", 4, ElemEarth, "pet_golden_toad_spring", false, 3, 1, 6, 52, 36, 32, 0.12, baseQ + dirTeam(team), clampInt(rowMid+1, 0, GridHeight-1)},
+		}
+	default: // qingyun
+		specs = []stackSpec{
+			{"", displayName + "·太乙剑仙", 6, ElemMetal, "hero_spring_caishen", false, 5, 1, 2, 165, 56, 28, 0.18, baseQ, rowMid},
+			{"_ranged", "竹林飞剑道童", 3, ElemWood, "unit_penglai_archer", true, 3, 6, 8, 28, 38, 16, 0.14, backQ, clampInt(rowMid-2, 0, GridHeight-1)},
+			{"_front", "招财金蟾福卫", 4, ElemMetal, "pet_golden_toad_spring", false, 4, 1, 6, 46, 36, 28, 0.12, baseQ + dirTeam(team), clampInt(rowMid+1, 0, GridHeight-1)},
+		}
+	}
+
+	for _, sp := range specs {
+		maxHP := sp.count * sp.hpPer
+		r.snap.Units = append(r.snap.Units, HexUnit{
+			UnitID:       "hero_" + playerID + sp.suffix,
+			OwnerID:      playerID,
+			Team:         team,
+			Name:         sp.name,
+			Faction:      faction,
+			Tier:         sp.tier,
+			Element:      sp.elem,
+			SpriteKey:    sp.sprite,
+			IsRanged:     sp.ranged,
+			MoveRange:    sp.move,
+			AttackRange:  sp.atkRange,
+			StackCount:   sp.count,
+			HPPerUnit:    sp.hpPer,
+			Q:            clampInt(sp.q, 0, GridWidth-1),
+			R:            clampInt(sp.row, 0, GridHeight-1),
+			HP:           maxHP,
+			MaxHP:        maxHP,
+			Attack:       sp.atk,
+			Defense:      sp.def,
+			ResistPct:    0.10,
+			CritRate:     sp.crit,
+			Alive:        true,
+			CosmeticSkin: cosmetic,
+		})
+	}
+}
+
+func dirTeam(team int) int {
+	if team == 2 {
+		return -1
+	}
+	return 1
+}
+
+// HexDistance computes exact odd-r offset hex grid distance.
+func HexDistance(q1, r1, q2, r2 int) int {
+	x1 := q1 - (r1-(r1&1))/2
+	z1 := r1
+	y1 := -x1 - z1
+	x2 := q2 - (r2-(r2&1))/2
+	z2 := r2
+	y2 := -x2 - z2
+	return (absInt(x1-x2) + absInt(y1-y2) + absInt(z1-z2)) / 2
 }
 
 // ElementMultiplier enforces Wuxing 5-element counter cycle (+20% advantage, -10% disadvantage).
@@ -263,7 +467,8 @@ func ComputeDamage(attacker, defender HexUnit, isExposed bool, isCrit bool, rand
 func (r *Room) HandleAction(playerID string, act ClientAction, now time.Time) (RoomSnapshot, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.players[playerID] {
+	playerTeam, inRoom := r.players[playerID]
+	if !inRoom {
 		return RoomSnapshot{}, false, errors.New("player not in room")
 	}
 	if r.snap.Phase == "settled" {
@@ -271,6 +476,84 @@ func (r *Room) HandleAction(playerID string, act ClientAction, now time.Time) (R
 	}
 
 	switch act.Type {
+	case "select_faction":
+		fac := act.Faction
+		if fac != "qingyun" && fac != "danxia" && fac != "penglai" && fac != "kunlun" {
+			return RoomSnapshot{}, false, fmt.Errorf("invalid faction %q", fac)
+		}
+		hero := r.findOverworldHeroLocked(playerID)
+		disp := playerID
+		cosm := ""
+		if hero != nil {
+			hero.Faction = fac
+			disp = hero.DisplayName
+			cosm = hero.CosmeticSkin
+		}
+		r.spawnFactionArmyForPlayerLocked(playerID, disp, playerTeam, fac, cosm)
+		r.pushEventLocked(BattleEvent{Type: "faction_selected", ActorID: playerID, Detail: "切换仙宗阵营: " + fac})
+		return r.cloneSnapshotLocked(), false, nil
+
+	case "overworld_move":
+		nodeID := act.NodeID
+		if nodeID == "" {
+			nodeID = act.TargetID
+		}
+		node := r.findNodeLocked(nodeID)
+		if node == nil {
+			return RoomSnapshot{}, false, fmt.Errorf("overworld node %q not found", nodeID)
+		}
+		hero := r.findOverworldHeroLocked(playerID)
+		if hero != nil {
+			hero.NodeID = node.NodeID
+			hero.X = node.X
+			hero.Y = node.Y
+		}
+		switch node.Kind {
+		case "mine":
+			if node.OwnerTeam != playerTeam {
+				node.OwnerTeam = playerTeam
+				r.snap.MatchGold += 120
+				r.recalcGoldIncomeLocked()
+				r.pushEventLocked(BattleEvent{Type: "mine_captured", ActorID: playerID, Value: 120, Detail: "占领" + node.Name + "，立即获120元宝并提升每回合产金"})
+			}
+		case "camp", "boss":
+			r.snap.Phase = "hex_combat"
+			r.pushEventLocked(BattleEvent{Type: "enter_combat", ActorID: playerID, Detail: "踏入" + node.Name + "，切入 11×7 六边形战棋！"})
+		default:
+			r.pushEventLocked(BattleEvent{Type: "overworld_move", ActorID: playerID, Detail: "抵达" + node.Name})
+		}
+		return r.cloneSnapshotLocked(), false, nil
+
+	case "enter_hex_battle":
+		r.snap.Phase = "hex_combat"
+		r.pushEventLocked(BattleEvent{Type: "enter_combat", ActorID: playerID, Detail: "全军列阵，开启六边形战棋！"})
+		return r.cloneSnapshotLocked(), false, nil
+
+	case "recruit_stack":
+		const cost = 100
+		if r.snap.MatchGold < cost {
+			return RoomSnapshot{}, false, errors.New("insufficient match gold to recruit (need 100)")
+		}
+		u := r.findUnitLocked(act.UnitID)
+		if u == nil {
+			u = r.findPlayerHeroLocked(playerID)
+		}
+		if u == nil || u.OwnerID != playerID {
+			return RoomSnapshot{}, false, errors.New("invalid unit for recruit")
+		}
+		r.snap.MatchGold -= cost
+		addCount := 2
+		if u.Tier <= 4 {
+			addCount = 3
+		}
+		u.StackCount += addCount
+		addHP := addCount * maxInt(u.HPPerUnit, 40)
+		u.MaxHP += addHP
+		u.HP = minInt(u.MaxHP, u.HP+addHP)
+		u.Alive = true
+		r.pushEventLocked(BattleEvent{Type: "recruit", ActorID: u.UnitID, Value: addCount, Detail: fmt.Sprintf("主城募兵 +%d 编队", addCount)})
+		return r.cloneSnapshotLocked(), false, nil
+
 	case "move":
 		if act.Q < 0 || act.Q >= GridWidth || act.R < 0 || act.R >= GridHeight {
 			return RoomSnapshot{}, false, errors.New("hex coordinate out of bounds")
@@ -279,15 +562,25 @@ func (r *Room) HandleAction(playerID string, act ClientAction, now time.Time) (R
 		if u == nil || u.OwnerID != playerID || !u.Alive {
 			return RoomSnapshot{}, false, errors.New("invalid or unauthorized unit")
 		}
+		if r.isHexOccupiedLocked(act.Q, act.R, u.UnitID) {
+			return RoomSnapshot{}, false, errors.New("target hex occupied")
+		}
+		distHex := HexDistance(u.Q, u.R, act.Q, act.R)
+		if u.MoveRange > 0 && distHex > u.MoveRange {
+			return RoomSnapshot{}, false, fmt.Errorf("move distance %d exceeds range %d", distHex, u.MoveRange)
+		}
 		u.Q = act.Q
 		u.R = act.R
-		r.pushEventLocked(BattleEvent{Type: "move", ActorID: u.UnitID, Detail: fmt.Sprintf("(%d,%d)", u.Q, u.R)})
+		r.pushEventLocked(BattleEvent{Type: "move", ActorID: u.UnitID, Detail: fmt.Sprintf("%s 移动至 (%d,%d)", u.Name, u.Q, u.R)})
 
 	case "attack", "feint_punish":
 		atk := r.findUnitLocked(act.UnitID)
 		def := r.findUnitLocked(act.TargetID)
 		if atk == nil || def == nil || atk.OwnerID != playerID || !atk.Alive || !def.Alive {
 			return RoomSnapshot{}, false, errors.New("invalid attack units")
+		}
+		if atk.Team == def.Team {
+			return RoomSnapshot{}, false, errors.New("cannot attack allied unit")
 		}
 		exposed := act.Type == "feint_punish" || (def.ExposedUntilMs > now.UnixMilli())
 		if ag, ok := r.aiAgents[def.UnitID]; ok && ag.IsExposed(now) {
@@ -297,32 +590,155 @@ func (r *Room) HandleAction(playerID string, act ClientAction, now time.Time) (R
 		variance := 0.9 + r.rng.Float64()*0.2
 		dmg := ComputeDamage(*atk, *def, exposed, isCrit, variance)
 
-		// Cross-player elemental combo bonus (e.g., Fire after Wood/Wind or Water+Metal/Thunder).
+		// Ranged melee-engagement penalty if enemy is adjacent
+		if atk.IsRanged && HexDistance(atk.Q, atk.R, def.Q, def.R) <= 1 {
+			dmg = maxInt(1, int(math.Round(float64(dmg)*0.65)))
+		}
+
+		// Cross-player elemental combo bonus
 		comboNote := ""
 		if def.LastElementHit != "" && def.LastElementHit != atk.Element {
 			dmg = int(math.Round(float64(dmg) * 1.18))
-			comboNote = fmt.Sprintf(" [跨人连携 %s+%s]", def.LastElementHit, atk.Element)
+			comboNote = fmt.Sprintf(" [五行连携 %s+%s]", def.LastElementHit, atk.Element)
 		}
 		def.LastElementHit = atk.Element
-		def.HP -= dmg
-		if def.HP <= 0 {
-			def.HP = 0
-			def.Alive = false
-			// Team Relay Fever streak
-			r.snap.FeverStreak++
-			goldGain := 60
-			if r.snap.FeverRoundsLeft > 0 {
-				goldGain *= 2
+		atk.HasActed = true
+		r.applyDamageLocked(atk, def, dmg, isCrit, exposed, comboNote, playerID)
+
+		// Automatic 1-per-round melee retaliation
+		if def.Alive && !atk.IsRanged && !def.Retaliated && HexDistance(atk.Q, atk.R, def.Q, def.R) <= 1 {
+			def.Retaliated = true
+			retDmg := maxInt(1, int(math.Round(float64(ComputeDamage(*def, *atk, false, false, 1.0))*0.65)))
+			r.applyDamageLocked(def, atk, retDmg, false, false, " [反击]", def.OwnerID)
+		}
+
+	case "cast_spell":
+		hero := r.findOverworldHeroLocked(playerID)
+		if hero == nil {
+			return RoomSnapshot{}, false, errors.New("hero not found")
+		}
+		switch act.SkillID {
+		case "spell_fire_rain":
+			if hero.Mana < 25 {
+				return RoomSnapshot{}, false, errors.New("mana insufficient (need 25)")
 			}
-			r.snap.MatchGold += goldGain
-			if r.snap.FeverStreak >= 5 {
-				r.snap.FeverStreak = 0
-				r.snap.FeverRoundsLeft = 2
-				r.snap.FeverTriggers++
-				r.pushEventLocked(BattleEvent{Type: "fever_triggered", ActorID: playerID, Detail: "全队接力连斩狂潮 Fever 触发！"})
+			hero.Mana -= 25
+			tq, tr := clampInt(act.Q, 0, GridWidth-1), clampInt(act.R, 0, GridHeight-1)
+			r.snap.Hazards = append(r.snap.Hazards, ai.HazardZone{
+				ID:     fmt.Sprintf("hz_cast_%d", now.UnixNano()%10000),
+				Center: ai.Vec2{X: float64(tq), Y: float64(tr)},
+				Radius: 1.6,
+			})
+			if len(r.snap.Hazards) > 4 {
+				r.snap.Hazards = r.snap.Hazards[len(r.snap.Hazards)-4:]
+			}
+			hits := 0
+			for i := range r.snap.Units {
+				u := &r.snap.Units[i]
+				if u.Team != playerTeam && u.Alive && HexDistance(u.Q, u.R, tq, tr) <= 2 {
+					dmg := 55 + hero.HeroLevel*10
+					u.LastElementHit = ElemFire
+					r.applyDamageLocked(nil, u, dmg, false, false, " [离火焚阵]", playerID)
+					hits++
+				}
+			}
+			r.pushEventLocked(BattleEvent{Type: "spell", ActorID: playerID, Value: hits, Detail: fmt.Sprintf("施放【离火焚阵】(%d,%d)，生成持续火阵命中 %d 目标", tq, tr, hits)})
+
+		case "spell_jade_heal":
+			if hero.Mana < 20 {
+				return RoomSnapshot{}, false, errors.New("mana insufficient (need 20)")
+			}
+			hero.Mana -= 20
+			target := r.findUnitLocked(act.TargetID)
+			if target == nil || target.Team != playerTeam {
+				target = r.findLowestAllyLocked(playerTeam)
+			}
+			if target == nil {
+				return RoomSnapshot{}, false, errors.New("no allied unit to heal")
+			}
+			heal := maxInt(30, int(float64(target.MaxHP)*0.35))
+			if !target.Alive {
+				target.Alive = true
+				target.HP = heal
+				target.IsRescuing = true
+			} else {
+				target.HP = minInt(target.MaxHP, target.HP+heal)
+			}
+			syncStackCount(target)
+			r.pushEventLocked(BattleEvent{Type: "spell_heal", ActorID: playerID, Target: target.UnitID, Value: heal, Detail: fmt.Sprintf("【甘露回春】恢复 %s %d 气血", target.Name, heal)})
+
+		case "spell_thunder_chain":
+			if hero.Mana < 30 {
+				return RoomSnapshot{}, false, errors.New("mana insufficient (need 30)")
+			}
+			hero.Mana -= 30
+			chained := 0
+			for i := range r.snap.Units {
+				u := &r.snap.Units[i]
+				if u.Team != playerTeam && u.Alive && chained < 2 {
+					dmg := 68 + hero.HeroLevel*12
+					note := " [九霄引雷]"
+					if u.LastElementHit == ElemWater {
+						dmg = int(math.Round(float64(dmg) * 1.25))
+						note = " [水雷引渡+25%]"
+					}
+					u.LastElementHit = ElemMetal
+					r.applyDamageLocked(nil, u, dmg, true, false, note, playerID)
+					chained++
+				}
+			}
+		default:
+			return RoomSnapshot{}, false, fmt.Errorf("unknown spell %q", act.SkillID)
+		}
+
+	case "end_turn":
+		r.runAIRoundTurnLocked(now)
+		for i := range r.snap.Units {
+			r.snap.Units[i].HasActed = false
+			r.snap.Units[i].Retaliated = false
+			r.snap.Units[i].IsRescuing = false
+		}
+		for i := range r.snap.OverworldHeroes {
+			h := &r.snap.OverworldHeroes[i]
+			h.Mana = minInt(h.MaxMana, h.Mana+15)
+		}
+		r.snap.MatchGold += r.snap.GoldPerRound
+		r.snap.Round++
+		if r.snap.FeverRoundsLeft > 0 {
+			r.snap.FeverRoundsLeft--
+		}
+		r.pushEventLocked(BattleEvent{Type: "new_round", ActorID: playerID, Value: r.snap.Round, Detail: fmt.Sprintf("进入第 %d 回合，矿脉产金 +%d", r.snap.Round, r.snap.GoldPerRound)})
+
+	case "pick_skill":
+		hero := r.findOverworldHeroLocked(playerID)
+		for i := range r.snap.Units {
+			u := &r.snap.Units[i]
+			if u.OwnerID != playerID || !u.Alive {
+				continue
+			}
+			switch act.SkillID {
+			case "sk_sword_array":
+				u.Attack = int(math.Round(float64(u.Attack) * 1.15))
+			case "sk_phoenix_fire":
+				u.CritRate = math.Min(0.85, u.CritRate+0.10)
+			case "sk_jade_shield":
+				u.MaxHP = int(math.Round(float64(u.MaxHP) * 1.18))
+				u.HP = minInt(u.MaxHP, u.HP+int(float64(u.MaxHP)*0.25))
+				syncStackCount(u)
+			case "sk_wind_step":
+				u.MoveRange++
 			}
 		}
-		r.pushEventLocked(BattleEvent{Type: "damage", ActorID: atk.UnitID, Target: def.UnitID, Value: dmg, Detail: "命中" + comboNote})
+		if act.SkillID == "sk_fortune_coin" {
+			r.snap.MatchGold += 180
+		} else if act.SkillID == "sk_thunder_link" && hero != nil {
+			hero.MaxMana += 30
+			hero.Mana = hero.MaxMana
+		}
+		if hero != nil {
+			hero.PendingLevelUp = false
+		}
+		r.pushEventLocked(BattleEvent{Type: "pick_skill", ActorID: playerID, Detail: "领悟道法天赋 " + act.SkillID})
 
 	case "banish":
 		if len(r.snap.BanishedSkills) >= 2 {
@@ -342,6 +758,9 @@ func (r *Room) HandleAction(playerID string, act ClientAction, now time.Time) (R
 
 	case "skip_upgrade":
 		r.snap.MatchGold += 80
+		if hero := r.findOverworldHeroLocked(playerID); hero != nil {
+			hero.PendingLevelUp = false
+		}
 		r.pushEventLocked(BattleEvent{Type: "skip_upgrade", ActorID: playerID, Value: 80, Detail: "跳过升级换取 80 局内金元宝"})
 
 	case "buy_curio":
@@ -359,11 +778,24 @@ func (r *Room) HandleAction(playerID string, act ClientAction, now time.Time) (R
 			return RoomSnapshot{}, false, errors.New("insufficient match gold")
 		}
 		r.snap.MatchGold -= chosen.Cost
-		if u := r.findPlayerHeroLocked(playerID); u != nil {
-			if chosen.ItemID == "curio_crit_scroll" {
-				u.CritRate = math.Min(0.75, u.CritRate+0.15)
-			} else if chosen.ItemID == "curio_heal_gourd" {
-				u.HP = minInt(u.MaxHP, u.HP+int(float64(u.MaxHP)*0.35))
+		switch chosen.ItemID {
+		case "curio_crit_scroll":
+			for i := range r.snap.Units {
+				if r.snap.Units[i].OwnerID == playerID {
+					r.snap.Units[i].CritRate = math.Min(0.85, r.snap.Units[i].CritRate+0.15)
+				}
+			}
+		case "curio_heal_gourd":
+			for i := range r.snap.Units {
+				if r.snap.Units[i].OwnerID == playerID && r.snap.Units[i].Alive {
+					u := &r.snap.Units[i]
+					u.HP = minInt(u.MaxHP, u.HP+int(float64(u.MaxHP)*0.35))
+					syncStackCount(u)
+				}
+			}
+		case "curio_mana_tea":
+			if hero := r.findOverworldHeroLocked(playerID); hero != nil {
+				hero.Mana = minInt(hero.MaxMana, hero.Mana+50)
 			}
 		}
 		r.pushEventLocked(BattleEvent{Type: "buy_curio", ActorID: playerID, Value: chosen.Cost, Detail: "奇货摊购得 " + chosen.Name})
@@ -375,13 +807,16 @@ func (r *Room) HandleAction(playerID string, act ClientAction, now time.Time) (R
 		}
 		costHP := maxInt(1, int(float64(u.HP)*0.20))
 		u.HP = maxInt(1, u.HP-costHP)
+		syncStackCount(u)
 		u.CritRate = math.Min(0.85, u.CritRate+0.25)
-		r.pushEventLocked(BattleEvent{Type: "altar_sacrifice", ActorID: playerID, Value: costHP, Detail: "新春祈福祭坛献祭 20% 血量换取高暴击祝福"})
+		u.Attack = int(math.Round(float64(u.Attack) * 1.15))
+		r.pushEventLocked(BattleEvent{Type: "altar_sacrifice", ActorID: playerID, Value: costHP, Detail: "新春祈福祭坛献祭 20% 血量换取高暴击与攻击祝福"})
 
 	case "settle_debug":
 		for i := range r.snap.Units {
 			if r.snap.Units[i].Team == 2 {
 				r.snap.Units[i].HP = 0
+				r.snap.Units[i].StackCount = 0
 				r.snap.Units[i].Alive = false
 			}
 		}
@@ -390,10 +825,110 @@ func (r *Room) HandleAction(playerID string, act ClientAction, now time.Time) (R
 		return RoomSnapshot{}, false, fmt.Errorf("unknown action type %q", act.Type)
 	}
 
-	// Step 20Hz Fast Brain response and advance round counters.
-	r.stepFastBrainLocked(now)
+	// Step lightweight Fast Brain awareness on player combat actions (full AI movement runs on end_turn or attack response)
+	if act.Type == "attack" || act.Type == "feint_punish" || act.Type == "cast_spell" {
+		r.stepFastBrainLocked(now)
+	}
 	justSettled := r.checkWinConditionLocked()
 	return r.cloneSnapshotLocked(), justSettled, nil
+}
+
+func (r *Room) applyDamageLocked(attacker, defender *HexUnit, dmg int, isCrit, exposed bool, note, actorOwner string) {
+	defender.HP -= dmg
+	if defender.HP <= 0 {
+		defender.HP = 0
+		defender.StackCount = 0
+		defender.Alive = false
+		if defender.Team == 2 {
+			r.snap.FeverStreak++
+			goldGain := 65
+			if r.snap.FeverRoundsLeft > 0 {
+				goldGain *= 2
+			}
+			r.snap.MatchGold += goldGain
+			if r.snap.FeverStreak >= 5 {
+				r.snap.FeverStreak = 0
+				r.snap.FeverRoundsLeft = 2
+				r.snap.FeverTriggers++
+				r.pushEventLocked(BattleEvent{Type: "fever_triggered", ActorID: actorOwner, Detail: "全队接力连斩狂潮 Fever 触发！（行动提速+双倍掉元宝）"})
+			}
+			// Grant Hero XP -> trigger interactive level-up modal
+			if hero := r.findOverworldHeroLocked(actorOwner); hero != nil {
+				hero.HeroXP += 60
+				if hero.HeroXP >= hero.HeroLevel*100 {
+					hero.HeroLevel++
+					hero.PendingLevelUp = true
+					r.snap.RerollsLeft = 1
+					r.refreshChoicesLocked()
+					r.pushEventLocked(BattleEvent{Type: "level_up", ActorID: actorOwner, Value: hero.HeroLevel, Detail: fmt.Sprintf("%s 升级至 Lv.%d，请抉择道法天赋！", hero.DisplayName, hero.HeroLevel)})
+				}
+			}
+		}
+	} else {
+		syncStackCount(defender)
+	}
+	actorID := actorOwner
+	if attacker != nil {
+		actorID = attacker.UnitID
+	}
+	if exposed {
+		note += " [破绽+35%暴击!]"
+	}
+	r.pushEventLocked(BattleEvent{Type: "damage", ActorID: actorID, Target: defender.UnitID, Value: dmg, Crit: isCrit || exposed, Detail: fmt.Sprintf("造成 %d 伤害%s", dmg, note)})
+}
+
+func syncStackCount(u *HexUnit) {
+	if u.HP <= 0 {
+		u.StackCount = 0
+		return
+	}
+	per := maxInt(u.HPPerUnit, 1)
+	u.StackCount = maxInt(1, (u.HP+per-1)/per)
+}
+
+func (r *Room) runAIRoundTurnLocked(now time.Time) {
+	targets := r.buildLiveAIStateLocked(now).Targets
+	macro := r.snap.MacroDirective
+	for i := range r.snap.Units {
+		u := &r.snap.Units[i]
+		if u.Team != 2 || !u.Alive || u.OwnerID != "ai" {
+			continue
+		}
+		ag, ok := r.aiAgents[u.UnitID]
+		if !ok {
+			continue
+		}
+		ag.Pos = ai.Vec2{X: float64(u.Q), Y: float64(u.R)}
+		dec := ag.Tick20Hz(now, targets, r.snap.Hazards, &macro, r.rng)
+
+		// Move enemy stack 1-2 hexes along Fast Brain move vector
+		if dec.MoveDir.X != 0 || dec.MoveDir.Y != 0 {
+			steps := minInt(2, maxInt(1, u.MoveRange/2))
+			nq := clampInt(u.Q+int(math.Round(dec.MoveDir.X*float64(steps))), 0, GridWidth-1)
+			nr := clampInt(u.R+int(math.Round(dec.MoveDir.Y*float64(steps))), 0, GridHeight-1)
+			if !r.isHexOccupiedLocked(nq, nr, u.UnitID) {
+				u.Q = nq
+				u.R = nr
+			}
+		}
+
+		// Feint lunge -> opens 1.2s exposed punish window if baited
+		if dec.State == ai.StateFeintLunge {
+			ag.OnFeintMiss(now)
+			u.ExposedUntilMs = ag.ExposedUntil.UnixMilli()
+			r.pushEventLocked(BattleEvent{Type: "ai_feint_exposed", ActorID: u.UnitID, Detail: u.Name + " 虚晃突进落空，露出 1.2s 破绽（反击+35%暴击）！"})
+			continue
+		}
+
+		// Attack chosen player stack if within range
+		if target := r.findUnitLocked(dec.TargetID); target != nil && target.Alive {
+			if HexDistance(u.Q, u.R, target.Q, target.R) <= maxInt(u.AttackRange, 1) {
+				isCrit := r.rng.Float64() < u.CritRate
+				dmg := ComputeDamage(*u, *target, false, isCrit, 0.9+r.rng.Float64()*0.2)
+				r.applyDamageLocked(u, target, dmg, isCrit, false, " [敌军进攻]", u.OwnerID)
+			}
+		}
+	}
 }
 
 // RefreshMacroDirective runs Slow Brain asynchronously (never blocking 20Hz loop).
@@ -409,7 +944,6 @@ func (r *Room) RefreshMacroDirective(ctx context.Context) ai.MacroDirective {
 	}
 	dir := sb.RequestDirective(ctx, enableLLM, live)
 
-	// Re-validate asynchronously received directive against CURRENT live snapshot (stale/mutation guard).
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	freshLive := r.buildLiveAIStateLocked(time.Now())
@@ -468,7 +1002,7 @@ func (r *Room) stepFastBrainLocked(now time.Time) {
 	macro := r.snap.MacroDirective
 	for i := range r.snap.Units {
 		u := &r.snap.Units[i]
-		if u.Team != 2 || !u.Alive {
+		if u.Team != 2 || !u.Alive || u.OwnerID != "ai" {
 			continue
 		}
 		ag, ok := r.aiAgents[u.UnitID]
@@ -478,14 +1012,9 @@ func (r *Room) stepFastBrainLocked(now time.Time) {
 		ag.Pos = ai.Vec2{X: float64(u.Q), Y: float64(u.R)}
 		dec := ag.Tick20Hz(now, targets, r.snap.Hazards, &macro, r.rng)
 		if dec.State == ai.StateFeintLunge {
-			// Simulate baited feint opening 1.2s punish window on miss.
 			ag.OnFeintMiss(now)
 			u.ExposedUntilMs = ag.ExposedUntil.UnixMilli()
 		}
-	}
-	r.snap.Round++
-	if r.snap.FeverRoundsLeft > 0 {
-		r.snap.FeverRoundsLeft--
 	}
 }
 
@@ -520,20 +1049,45 @@ func (r *Room) checkWinConditionLocked() bool {
 	if r.settledOnce {
 		return false
 	}
-	enemyAlive := false
+	team1Alive, team2Alive := false, false
 	for _, u := range r.snap.Units {
-		if u.Team == 2 && u.Alive {
-			enemyAlive = true
-			break
+		if !u.Alive {
+			continue
+		}
+		if u.Team == 1 {
+			team1Alive = true
+		} else if u.Team == 2 {
+			team2Alive = true
 		}
 	}
-	if !enemyAlive {
+	if !team2Alive && team1Alive {
 		r.snap.Phase = "settled"
+		r.snap.WinnerTeam = 1
 		r.settledOnce = true
-		r.pushEventLocked(BattleEvent{Type: "victory", ActorID: "team_1", Detail: "仙宗胜出，进入战后结算"})
+		r.pushEventLocked(BattleEvent{Type: "victory", ActorID: "team_1", Detail: "仙宗联军大捷！进入战后结算"})
+		return true
+	}
+	if !team1Alive && team2Alive {
+		r.snap.Phase = "settled"
+		r.snap.WinnerTeam = 2
+		r.settledOnce = true
+		r.pushEventLocked(BattleEvent{Type: "defeat", ActorID: "team_2", Detail: "战局已决，进入战后结算"})
 		return true
 	}
 	return false
+}
+
+func (r *Room) recalcGoldIncomeLocked() {
+	inc := 0
+	for _, n := range r.snap.OverworldNodes {
+		if n.OwnerTeam == 1 {
+			inc += n.GoldIncome
+		}
+	}
+	if inc < 100 {
+		inc = 100
+	}
+	r.snap.GoldPerRound = inc
 }
 
 func (r *Room) refreshChoicesLocked() {
@@ -551,6 +1105,33 @@ func (r *Room) refreshChoicesLocked() {
 		avail = avail[:3]
 	}
 	r.snap.LevelChoices = avail
+}
+
+func (r *Room) isHexOccupiedLocked(q, row int, ignoreUnitID string) bool {
+	for _, u := range r.snap.Units {
+		if u.Alive && u.UnitID != ignoreUnitID && u.Q == q && u.R == row {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Room) findNodeLocked(nodeID string) *OverworldNode {
+	for i := range r.snap.OverworldNodes {
+		if r.snap.OverworldNodes[i].NodeID == nodeID {
+			return &r.snap.OverworldNodes[i]
+		}
+	}
+	return nil
+}
+
+func (r *Room) findOverworldHeroLocked(playerID string) *OverworldHero {
+	for i := range r.snap.OverworldHeroes {
+		if r.snap.OverworldHeroes[i].PlayerID == playerID {
+			return &r.snap.OverworldHeroes[i]
+		}
+	}
+	return nil
 }
 
 func (r *Room) findUnitLocked(unitID string) *HexUnit {
@@ -571,6 +1152,22 @@ func (r *Room) findPlayerHeroLocked(playerID string) *HexUnit {
 	return nil
 }
 
+func (r *Room) findLowestAllyLocked(team int) *HexUnit {
+	var best *HexUnit
+	bestRatio := 2.0
+	for i := range r.snap.Units {
+		u := &r.snap.Units[i]
+		if u.Team == team {
+			ratio := float64(u.HP) / float64(maxInt(u.MaxHP, 1))
+			if ratio < bestRatio {
+				bestRatio = ratio
+				best = u
+			}
+		}
+	}
+	return best
+}
+
 func (r *Room) pushEventLocked(ev BattleEvent) {
 	r.snap.RecentEvents = append(r.snap.RecentEvents, ev)
 	if len(r.snap.RecentEvents) > 16 {
@@ -580,6 +1177,8 @@ func (r *Room) pushEventLocked(ev BattleEvent) {
 
 func (r *Room) cloneSnapshotLocked() RoomSnapshot {
 	cp := r.snap
+	cp.OverworldNodes = append([]OverworldNode(nil), r.snap.OverworldNodes...)
+	cp.OverworldHeroes = append([]OverworldHero(nil), r.snap.OverworldHeroes...)
 	cp.Units = append([]HexUnit(nil), r.snap.Units...)
 	cp.Hazards = append([]ai.HazardZone(nil), r.snap.Hazards...)
 	cp.LevelChoices = append([]LevelChoice(nil), r.snap.LevelChoices...)
@@ -602,4 +1201,21 @@ func minInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func absInt(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }
