@@ -46,8 +46,30 @@ func TestFullMobileMultiplayerGameplayFlow(t *testing.T) {
 		t.Fatal("expected recruit_stack to spend match gold")
 	}
 
+	// Build Town Fortune Hall -> raises GoldPerRound by +140
+	goldRateBefore := sRec.GoldPerRound
+	sTown, _, err := rm.HandleAction("p1", ClientAction{Type: "build_town", BuildingID: "fortune_hall"}, now)
+	if err != nil || sTown.GoldPerRound != goldRateBefore+140 {
+		t.Fatalf("expected fortune_hall to raise GoldPerRound by 140, err=%v before=%d after=%d", err, goldRateBefore, sTown.GoldPerRound)
+	}
+
+	// Defend, Wait, Emote, and Mobile Auto-Turn
+	if _, _, err := rm.HandleAction("p1", ClientAction{Type: "defend", UnitID: "hero_p1_front"}, now); err != nil {
+		t.Fatalf("defend: %v", err)
+	}
+	if _, _, err := rm.HandleAction("p1", ClientAction{Type: "wait", UnitID: "hero_p1_ranged"}, now); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	sEmote, _, err := rm.HandleAction("p2", ClientAction{Type: "emote", EmoteID: "focus_boss"}, now)
+	if err != nil || sEmote.LastEmote == "" {
+		t.Fatalf("emote: err=%v last=%q", err, sEmote.LastEmote)
+	}
+	if _, _, err := rm.HandleAction("p2", ClientAction{Type: "auto_turn"}, now); err != nil {
+		t.Fatalf("auto_turn: %v", err)
+	}
+
 	// Cast Fire Rain spell -> adds persistent AoE hazard zone
-	hazBefore := len(sRec.Hazards)
+	hazBefore := len(sEmote.Hazards)
 	sSpell, _, err := rm.HandleAction("p1", ClientAction{Type: "cast_spell", SkillID: "spell_fire_rain", Q: 9, R: 3}, now)
 	if err != nil || len(sSpell.Hazards) <= hazBefore {
 		t.Fatalf("expected spell_fire_rain to spawn hazard, err=%v before=%d after=%d", err, hazBefore, len(sSpell.Hazards))
@@ -61,10 +83,14 @@ func TestFullMobileMultiplayerGameplayFlow(t *testing.T) {
 		t.Fatalf("spell_jade_heal: %v", err)
 	}
 
-	// End Turn -> AI Fast Brain steps on hex grid & round increments
-	sTurn, _, err := rm.HandleAction("p1", ClientAction{Type: "end_turn"}, now)
-	if err != nil || sTurn.Round <= sSpell.Round {
-		t.Fatalf("expected end_turn to advance round, err=%v before=%d after=%d", err, sSpell.Round, sTurn.Round)
+	// Multiplayer Simultaneous Turn Ready-Check: P1 ready -> waits (1/2), P2 ready -> advances round!
+	sReady1, _, err := rm.HandleAction("p1", ClientAction{Type: "end_turn"}, now)
+	if err != nil || sReady1.Round != sSpell.Round || len(sReady1.ReadyPlayers) != 1 {
+		t.Fatalf("expected p1 end_turn to wait for p2 (1/2 ready), err=%v round=%d ready=%v", err, sReady1.Round, sReady1.ReadyPlayers)
+	}
+	sTurn, _, err := rm.HandleAction("p2", ClientAction{Type: "end_turn"}, now)
+	if err != nil || sTurn.Round <= sSpell.Round || len(sTurn.ReadyPlayers) != 0 {
+		t.Fatalf("expected p2 end_turn to advance round and reset ready list, err=%v before=%d after=%d ready=%v", err, sSpell.Round, sTurn.Round, sTurn.ReadyPlayers)
 	}
 
 	// Pick skill talent
@@ -72,7 +98,19 @@ func TestFullMobileMultiplayerGameplayFlow(t *testing.T) {
 		t.Fatalf("pick_skill: %v", err)
 	}
 
-	// 2. PvP Duel mode assigns Player 1 -> Team 1 and Player 2 -> Team 2
+	// 2. Camp Vanguard -> Clear -> Artifact Drop + Overworld Sync -> Boss Encounter
+	campRm := NewRoom("room_camp_1", "pve_coop", "", nil, nil)
+	_, _ = campRm.AddOrReconnectPlayer("solo1", "蓬莱仙君", "")
+	sCamp, _, err := campRm.HandleAction("solo1", ClientAction{Type: "overworld_move", NodeID: "node_camp"}, now)
+	if err != nil || sCamp.EncounterStage != 1 {
+		t.Fatalf("expected camp encounter stage 1, err=%v stage=%d", err, sCamp.EncounterStage)
+	}
+	sCleared, settled, err := campRm.HandleAction("solo1", ClientAction{Type: "settle_debug"}, now)
+	if err != nil || settled || len(sCleared.Artifacts) != 1 || sCleared.Phase != "overworld_sync" {
+		t.Fatalf("expected camp clear to drop artifact & return to overworld_sync without settling match, err=%v settled=%v artifacts=%v phase=%s", err, settled, sCleared.Artifacts, sCleared.Phase)
+	}
+
+	// 3. PvP Duel mode assigns Player 1 -> Team 1 and Player 2 -> Team 2
 	pvp := NewRoom("room_pvp_1", "pvp_duel", "", nil, nil)
 	_, _ = pvp.AddOrReconnectPlayer("a1", "青云甲", "")
 	sPvp, _ := pvp.AddOrReconnectPlayer("b1", "昆仑乙", "")

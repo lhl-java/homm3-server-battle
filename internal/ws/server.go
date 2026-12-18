@@ -63,8 +63,8 @@ func NewServer(cfg config.Config) *Server {
 		quickSaves: make(map[string][]byte),
 	}
 	s.upgrader = websocket.Upgrader{
-		ReadBufferSize:  4096,
-		WriteBufferSize: 4096,
+		ReadBufferSize:  8192,
+		WriteBufferSize: 16384,
 		CheckOrigin:     func(_ *http.Request) bool { return true },
 	}
 
@@ -100,13 +100,14 @@ func (s *Server) handleListRooms(w http.ResponseWriter, _ *http.Request) {
 		TemplateCode string `json:"template_code,omitempty"`
 		Round        int    `json:"round"`
 		Phase        string `json:"phase"`
+		PlayerCount  int    `json:"player_count"`
 	}
 	s.mu.Lock()
 	list := make([]roomSummary, 0, len(s.rooms))
 	for _, rm := range s.rooms {
 		sn := rm.Snapshot()
 		list = append(list, roomSummary{
-			RoomID: sn.RoomID, Mode: sn.Mode, TemplateCode: sn.TemplateCode, Round: sn.Round, Phase: sn.Phase,
+			RoomID: sn.RoomID, Mode: sn.Mode, TemplateCode: sn.TemplateCode, Round: sn.Round, Phase: sn.Phase, PlayerCount: sn.PlayerCount,
 		})
 	}
 	s.mu.Unlock()
@@ -222,6 +223,13 @@ func (s *Server) handleWSBattle(w http.ResponseWriter, r *http.Request) {
 		"player_id":   claims.PlayerID,
 		"snapshot":    snap,
 	})
+	// Broadcast newly joined teammate/opponent immediately to all other peers in the room.
+	if !reconnected {
+		s.broadcastExcept(claims.RoomID, peer, map[string]any{
+			"type":     "state_update",
+			"snapshot": snap,
+		})
+	}
 
 	// Trigger non-blocking slow-brain refresh on room start.
 	go func() {
@@ -271,6 +279,10 @@ func (s *Server) getOrCreateRoom(claims ticket.BattleTicket) *game.Room {
 }
 
 func (s *Server) broadcast(roomID string, msg any) {
+	s.broadcastExcept(roomID, nil, msg)
+}
+
+func (s *Server) broadcastExcept(roomID string, exclude *wsPeer, msg any) {
 	raw, err := json.Marshal(msg)
 	if err != nil {
 		return
@@ -278,7 +290,9 @@ func (s *Server) broadcast(roomID string, msg any) {
 	s.mu.Lock()
 	peers := make([]*wsPeer, 0, len(s.conns[roomID]))
 	for p := range s.conns[roomID] {
-		peers = append(peers, p)
+		if p != exclude {
+			peers = append(peers, p)
+		}
 	}
 	s.mu.Unlock()
 	for _, p := range peers {
