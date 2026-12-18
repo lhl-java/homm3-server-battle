@@ -3,6 +3,8 @@ package game
 import (
 	"testing"
 	"time"
+
+	"github.com/lhl-java/homm3-server-battle/internal/ticket"
 )
 
 func TestFullMobileMultiplayerGameplayFlow(t *testing.T) {
@@ -124,5 +126,80 @@ func TestFullMobileMultiplayerGameplayFlow(t *testing.T) {
 	}
 	if t1 != 3 || t2 != 3 {
 		t.Fatalf("expected 3 stacks per team in pvp_duel, got t1=%d t2=%d", t1, t2)
+	}
+}
+
+func TestCustomPVETemplateAppliedAndAuthoritativeAntiCheat(t *testing.T) {
+	now := time.Now()
+	tpl := &ticket.PVETemplateParams{
+		Code:          "FAST99",
+		Name:          "高压拟人测试局",
+		Personality:   "disruptor",
+		HPMult:        2.0,
+		SpeedMult:     1.5,
+		SpawnRateMult: 1.5,
+		FeintFreq:     0.9,
+		EnableLLM:     false,
+		EnableEaster:  true,
+		RewardCapMult: 0.75,
+	}
+	rm := NewRoomWithOptions("room_tpl_1", "pve_coop", "FAST99", tpl, nil, nil, false)
+	snap, _ := rm.AddOrReconnectPlayer("p1", "昆仑仙君", "")
+
+	// Verify template hp_mult (2.0) and spawn_rate_mult (1.5) actually scaled the Boss (default 2*210=420 -> 3*420=1260)
+	var boss *HexUnit
+	for i := range snap.Units {
+		if snap.Units[i].UnitID == "ai_boss_1" {
+			boss = &snap.Units[i]
+			break
+		}
+	}
+	if boss == nil || boss.MaxHP < 1200 || boss.MoveRange <= 4 {
+		t.Fatalf("expected custom PVE template to scale boss HP & move range, got %+v", boss)
+	}
+	if rm.RewardCapMult() != 0.75 {
+		t.Fatalf("expected RewardCapMult=0.75, got %v", rm.RewardCapMult())
+	}
+
+	// Debug settlement MUST be blocked when allowDebug=false (prod)
+	if _, _, err := rm.HandleAction("p1", ClientAction{Type: "settle_debug"}, now); err == nil {
+		t.Fatal("expected settle_debug rejected when allowDebug=false")
+	}
+
+	// Authoritative range check: melee hero at (1,3) cannot attack boss at (9,3)
+	if _, _, err := rm.HandleAction("p1", ClientAction{Type: "attack", UnitID: "hero_p1", TargetID: "ai_boss_1"}, now); err == nil {
+		t.Fatal("expected out-of-range melee attack to be rejected by server")
+	}
+
+	// Authoritative move-once check: ranged unit at (0,1) moves to (3,2) (dist=3 <= 3), second move in same turn rejected
+	if _, _, err := rm.HandleAction("p1", ClientAction{Type: "move", UnitID: "hero_p1_ranged", Q: 3, R: 2}, now); err != nil {
+		t.Fatalf("first ranged move failed: %v", err)
+	}
+	if _, _, err := rm.HandleAction("p1", ClientAction{Type: "move", UnitID: "hero_p1_ranged", Q: 4, R: 2}, now); err == nil {
+		t.Fatal("expected second move in same round to be rejected")
+	}
+
+	// Ranged unit at (3,2) attacks ai_flanker_1 at (8,5) (hex dist=6 <= 6) -> succeeds once, second attack rejected!
+	if _, _, err := rm.HandleAction("p1", ClientAction{Type: "attack", UnitID: "hero_p1_ranged", TargetID: "ai_flanker_1"}, now); err != nil {
+		t.Fatalf("valid ranged attack failed: %v", err)
+	}
+	if _, _, err := rm.HandleAction("p1", ClientAction{Type: "attack", UnitID: "hero_p1_ranged", TargetID: "ai_flanker_1"}, now); err == nil {
+		t.Fatal("expected second attack by already-acted unit in same round to be rejected")
+	}
+
+	// Advance to round 3 with EnableEaster=true -> triggers 财神红包雨 (+88 gold)
+	_, _, _ = rm.HandleAction("p1", ClientAction{Type: "end_turn"}, now)
+	sR3, _, err := rm.HandleAction("p1", ClientAction{Type: "end_turn"}, now)
+	if err != nil {
+		t.Fatalf("advance to round 3 failed: %v", err)
+	}
+	foundEaster := false
+	for _, ev := range sR3.RecentEvents {
+		if ev.Type == "easter_redpacket" {
+			foundEaster = true
+		}
+	}
+	if !foundEaster {
+		t.Fatalf("expected easter_redpacket event on round 3 when EnableEaster=true, events=%+v", sR3.RecentEvents)
 	}
 }

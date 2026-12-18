@@ -11,17 +11,31 @@ import (
 	"time"
 )
 
+type PVETemplateParams struct {
+	Code          string  `json:"code"`
+	Name          string  `json:"name"`
+	Personality   string  `json:"personality"`
+	HPMult        float64 `json:"hp_mult"`
+	SpeedMult     float64 `json:"speed_mult"`
+	SpawnRateMult float64 `json:"spawn_rate_mult"`
+	FeintFreq     float64 `json:"feint_freq"`
+	EnableLLM     bool    `json:"enable_llm"`
+	EnableEaster  bool    `json:"enable_easter"`
+	RewardCapMult float64 `json:"reward_cap_mult"`
+}
+
 type BattleTicket struct {
-	RoomID          string   `json:"room_id"`
-	PlayerID        string   `json:"player_id"`
-	DisplayName     string   `json:"display_name"`
-	Role            string   `json:"role"`
-	Mode            string   `json:"mode"`
-	TemplateCode    string   `json:"template_code,omitempty"`
-	HostDLCIDs      []string `json:"host_dlc_ids"`
-	TrialCosmeticID string   `json:"trial_cosmetic_id,omitempty"`
-	Nonce           string   `json:"nonce"`
-	ExpiresUnix     int64    `json:"exp"`
+	RoomID          string             `json:"room_id"`
+	PlayerID        string             `json:"player_id"`
+	DisplayName     string             `json:"display_name"`
+	Role            string             `json:"role"`
+	Mode            string             `json:"mode"`
+	TemplateCode    string             `json:"template_code,omitempty"`
+	Template        *PVETemplateParams `json:"template,omitempty"`
+	HostDLCIDs      []string           `json:"host_dlc_ids"`
+	TrialCosmeticID string             `json:"trial_cosmetic_id,omitempty"`
+	Nonce           string             `json:"nonce"`
+	ExpiresUnix     int64              `json:"exp"`
 }
 
 func Verify(tok, secret string, now time.Time) (BattleTicket, error) {

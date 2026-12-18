@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
+	"math"
 	"net"
 	"net/http"
 	"strings"
@@ -37,11 +39,54 @@ func (p *wsPeer) writeRaw(raw []byte) error {
 	return p.conn.WriteMessage(websocket.TextMessage, raw)
 }
 
+type tokenBucket struct {
+	tokens float64
+	last   time.Time
+}
+
+type rateLimiter struct {
+	mu      sync.Mutex
+	rps     float64
+	burst   float64
+	buckets map[string]*tokenBucket
+}
+
+func newRateLimiter(rps float64) *rateLimiter {
+	if rps <= 0 {
+		rps = 30
+	}
+	return &rateLimiter{rps: rps, burst: rps * 2, buckets: make(map[string]*tokenBucket)}
+}
+
+func (rl *rateLimiter) allow(key string) bool {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	now := time.Now()
+	b, ok := rl.buckets[key]
+	if !ok {
+		rl.buckets[key] = &tokenBucket{tokens: rl.burst - 1, last: now}
+		return true
+	}
+	elapsed := now.Sub(b.last).Seconds()
+	b.last = now
+	b.tokens += elapsed * rl.rps
+	if b.tokens > rl.burst {
+		b.tokens = rl.burst
+	}
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}
+
 type Server struct {
 	cfg        config.Config
 	slowBrain  *ai.SlowBrain
 	httpClient *http.Client
 	upgrader   websocket.Upgrader
+	ipLimiter  *rateLimiter
+	accLimiter *rateLimiter
 
 	mu         sync.Mutex
 	rooms      map[string]*game.Room
@@ -57,6 +102,8 @@ func NewServer(cfg config.Config) *Server {
 		cfg:        cfg,
 		slowBrain:  ai.NewSlowBrain(cfg.FreeLLMConfigPath),
 		httpClient: &http.Client{Timeout: 4 * time.Second},
+		ipLimiter:  newRateLimiter(cfg.RateLimitIPRPS),
+		accLimiter: newRateLimiter(cfg.RateLimitAcctRPS),
 		rooms:      make(map[string]*game.Room),
 		conns:      make(map[string]map[*wsPeer]bool),
 		ipConns:    make(map[string]int),
@@ -74,8 +121,30 @@ func NewServer(cfg config.Config) *Server {
 	mux.HandleFunc("/api/v1/battle/rooms", s.handleListRooms)
 	mux.HandleFunc("/api/v1/battle/rooms/", s.handleRoomSubroutes)
 
-	s.handler = withCORS(cfg.CORSAllowedOrigins, mux)
+	s.handler = withCORS(cfg.CORSAllowedOrigins, s.rateLimitIP(mux))
 	return s
+}
+
+func (s *Server) rateLimitIP(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" && !s.ipLimiter.allow(clientIP(r)) {
+			auditLog("battle.rate_limited_ip", "", clientIP(r), r.URL.Path)
+			writeErr(w, http.StatusTooManyRequests, "rate_limited_ip", "too many requests from IP")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func auditLog(event, actor, ip, detail string) {
+	b, _ := json.Marshal(map[string]any{
+		"ts":     time.Now().UTC().Format(time.RFC3339),
+		"event":  event,
+		"actor":  actor,
+		"ip":     ip,
+		"detail": detail,
+	})
+	log.Println(string(b))
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -125,6 +194,17 @@ func (s *Server) handleRoomSubroutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	roomID, sub := parts[0], parts[1]
+	// Authenticate room subroutes with the room's signed battle ticket.
+	tok := strings.TrimSpace(r.URL.Query().Get("ticket"))
+	if tok == "" {
+		tok = strings.TrimPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ")
+	}
+	claims, err := ticket.Verify(tok, s.cfg.InternalSecret, time.Now())
+	if err != nil || claims.RoomID != roomID {
+		auditLog("battle.room_route_unauthorized", "", clientIP(r), roomID+"/"+sub)
+		writeErr(w, http.StatusUnauthorized, "unauthorized_room_action", "valid room battle ticket required")
+		return
+	}
 	s.mu.Lock()
 	rm := s.rooms[roomID]
 	s.mu.Unlock()
@@ -171,6 +251,7 @@ func (s *Server) handleWSBattle(w http.ResponseWriter, r *http.Request) {
 	}
 	claims, err := ticket.Verify(tok, s.cfg.InternalSecret, time.Now())
 	if err != nil {
+		auditLog("battle.ws_auth_failed", "", clientIP(r), err.Error())
 		writeErr(w, http.StatusUnauthorized, "invalid_ticket", err.Error())
 		return
 	}
@@ -179,6 +260,7 @@ func (s *Server) handleWSBattle(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	if s.ipConns[ip] >= s.cfg.MaxConnsPerIP {
 		s.mu.Unlock()
+		auditLog("battle.ws_ip_limit", claims.PlayerID, ip, claims.RoomID)
 		writeErr(w, http.StatusTooManyRequests, "ws_ip_conn_limit", "max concurrent WebSocket connections per IP reached")
 		return
 	}
@@ -193,6 +275,12 @@ func (s *Server) handleWSBattle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn.SetReadLimit(s.cfg.MaxMessageBytes)
+	_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
+	conn.SetPongHandler(func(string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
+		return nil
+	})
+	auditLog("battle.ws_connected", claims.PlayerID, ip, fmt.Sprintf("room=%s mode=%s tpl=%s", claims.RoomID, claims.Mode, claims.TemplateCode))
 
 	rm := s.getOrCreateRoom(claims)
 	snap, reconnected := rm.AddOrReconnectPlayer(claims.PlayerID, claims.DisplayName, claims.TrialCosmeticID)
@@ -242,10 +330,40 @@ func (s *Server) handleWSBattle(w http.ResponseWriter, r *http.Request) {
 		})
 	}()
 
+	doneCh := make(chan struct{})
+	defer close(doneCh)
+	// Keepalive ping + simultaneous-turn deadline auto-advance loop
+	go func() {
+		ticker := time.NewTicker(25 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-doneCh:
+				return
+			case now := <-ticker.C:
+				peer.writeMu.Lock()
+				_ = conn.WriteControl(websocket.PingMessage, []byte("ping"), now.Add(5*time.Second))
+				peer.writeMu.Unlock()
+				if autoSnap, justSettled, advanced := rm.CheckTurnDeadline(now); advanced {
+					s.broadcast(claims.RoomID, map[string]any{"type": "state_sync", "snapshot": autoSnap})
+					if justSettled {
+						go s.postSettlementCallback(rm, autoSnap)
+					}
+				}
+			}
+		}
+	}()
+
 	for {
 		_, payload, err := conn.ReadMessage()
 		if err != nil {
 			break
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
+		if !s.accLimiter.allow(claims.PlayerID) {
+			auditLog("battle.rate_limited_account", claims.PlayerID, ip, claims.RoomID)
+			_ = peer.writeJSON(map[string]any{"type": "error", "message": "action rate limited; slow down"})
+			continue
 		}
 		var act game.ClientAction
 		if err := json.Unmarshal(payload, &act); err != nil {
@@ -273,7 +391,7 @@ func (s *Server) getOrCreateRoom(claims ticket.BattleTicket) *game.Room {
 	if rm, ok := s.rooms[claims.RoomID]; ok {
 		return rm
 	}
-	rm := game.NewRoom(claims.RoomID, claims.Mode, claims.TemplateCode, claims.HostDLCIDs, s.slowBrain)
+	rm := game.NewRoomWithOptions(claims.RoomID, claims.Mode, claims.TemplateCode, claims.Template, claims.HostDLCIDs, s.slowBrain, s.cfg.AllowDebugActions)
 	s.rooms[claims.RoomID] = rm
 	return rm
 }
@@ -311,12 +429,18 @@ func (s *Server) postSettlementCallback(rm *game.Room, snap game.RoomSnapshot) {
 		FeverTriggers int    `json:"fever_triggers"`
 	}
 	players := rm.PlayerIDs()
+	xpCap := rm.RewardCapMult()
 	results := make([]playerRes, 0, len(players))
 	for _, pid := range players {
+		won := rm.PlayerTeam(pid) == snap.WinnerTeam
+		baseXP := 150.0
+		if !won {
+			baseXP = 90.0
+		}
 		results = append(results, playerRes{
 			PlayerID:      pid,
-			Won:           true,
-			TravelogueXP:  150,
+			Won:           won,
+			TravelogueXP:  int64(math.Round(baseXP * xpCap)),
 			FeverTriggers: snap.FeverTriggers,
 		})
 	}

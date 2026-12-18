@@ -65,13 +65,14 @@ type LiveBattleState struct {
 }
 
 type SlowBrain struct {
-	mu           sync.Mutex
-	configPath   string
-	lastMtime    time.Time
-	cfg          ProviderRegistryConfig
-	cooldowns    map[string]time.Time
-	cachedModels map[string]string
-	httpClient   *http.Client
+	mu               sync.Mutex
+	configPath       string
+	lastMtime        time.Time
+	lastRemoteFetch  time.Time
+	cfg              ProviderRegistryConfig
+	cooldowns        map[string]time.Time
+	cachedModels     map[string]string
+	httpClient       *http.Client
 }
 
 var (
@@ -90,8 +91,21 @@ func NewSlowBrain(configPath string) *SlowBrain {
 	return sb
 }
 
-// ReloadIfChanged checks file mtime and hot-reloads free_llm_providers.json without restart.
+// ReloadIfChanged checks file mtime and optional FREE_LLM_MANIFEST_URL to hot-reload without restart.
 func (sb *SlowBrain) ReloadIfChanged() error {
+	if manifestURL := strings.TrimSpace(os.Getenv("FREE_LLM_MANIFEST_URL")); manifestURL != "" {
+		sb.mu.Lock()
+		due := time.Since(sb.lastRemoteFetch) >= 5*time.Minute
+		if due {
+			sb.lastRemoteFetch = time.Now()
+		}
+		sb.mu.Unlock()
+		if due {
+			if err := sb.loadRemoteManifest(manifestURL); err == nil {
+				return nil
+			}
+		}
+	}
 	if sb.configPath == "" {
 		return nil
 	}
@@ -108,6 +122,32 @@ func (sb *SlowBrain) ReloadIfChanged() error {
 	if err != nil {
 		return err
 	}
+	if err := sb.applyConfigLocked(raw); err != nil {
+		return err
+	}
+	sb.lastMtime = info.ModTime()
+	return nil
+}
+
+func (sb *SlowBrain) loadRemoteManifest(manifestURL string) error {
+	resp, err := sb.httpClient.Get(manifestURL)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("remote manifest status %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if err != nil {
+		return err
+	}
+	sb.mu.Lock()
+	defer sb.mu.Unlock()
+	return sb.applyConfigLocked(raw)
+}
+
+func (sb *SlowBrain) applyConfigLocked(raw []byte) error {
 	var parsed ProviderRegistryConfig
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return err
@@ -125,7 +165,6 @@ func (sb *SlowBrain) ReloadIfChanged() error {
 		sb.httpClient.Timeout = time.Duration(parsed.MacroDirective.RequestTimeoutMs) * time.Millisecond
 	}
 	sb.cfg = parsed
-	sb.lastMtime = info.ModTime()
 	sb.cachedModels = make(map[string]string)
 	return nil
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lhl-java/homm3-server-battle/internal/ai"
+	"github.com/lhl-java/homm3-server-battle/internal/ticket"
 )
 
 const (
@@ -86,6 +87,7 @@ type HexUnit struct {
 	ResistPct      float64 `json:"resist_pct"` // Hard-capped at 0.75
 	CritRate       float64 `json:"crit_rate"`
 	Alive          bool    `json:"alive"`
+	HasMoved       bool    `json:"has_moved"`
 	HasActed       bool    `json:"has_acted"`
 	Defending      bool    `json:"defending"`
 	Waiting        bool    `json:"waiting"`
@@ -170,15 +172,19 @@ type ClientAction struct {
 }
 
 type Room struct {
-	mu          sync.Mutex
-	snap        RoomSnapshot
-	players     map[string]int // playerID -> team (1 or 2)
-	aiAgents    map[string]*ai.FastBrainAgent
-	slowBrain   *ai.SlowBrain
-	enableLLM   bool
-	rng         *rand.Rand
-	startedAt   time.Time
-	settledOnce bool
+	mu            sync.Mutex
+	snap          RoomSnapshot
+	players       map[string]int // playerID -> team (1 or 2)
+	aiAgents      map[string]*ai.FastBrainAgent
+	slowBrain     *ai.SlowBrain
+	enableLLM     bool
+	enableEaster  bool
+	allowDebug    bool
+	template      *ticket.PVETemplateParams
+	rewardCapMult float64
+	rng           *rand.Rand
+	startedAt     time.Time
+	settledOnce   bool
 }
 
 var defaultSkillPool = []LevelChoice{
@@ -212,17 +218,38 @@ func defaultOverworldNodes() []OverworldNode {
 }
 
 func NewRoom(roomID, mode, templateCode string, hostDLCIDs []string, slowBrain *ai.SlowBrain) *Room {
+	return NewRoomWithOptions(roomID, mode, templateCode, nil, hostDLCIDs, slowBrain, true)
+}
+
+func NewRoomWithOptions(roomID, mode, templateCode string, tpl *ticket.PVETemplateParams, hostDLCIDs []string, slowBrain *ai.SlowBrain, allowDebug bool) *Room {
 	now := time.Now()
 	if mode == "" {
 		mode = "pve_coop"
 	}
+	enableLLM := true
+	enableEaster := false
+	rewardCap := 1.0
+	var tplCopy *ticket.PVETemplateParams
+	if tpl != nil {
+		cp := *tpl
+		tplCopy = &cp
+		enableLLM = cp.EnableLLM
+		enableEaster = cp.EnableEaster
+		if cp.RewardCapMult > 0 && cp.RewardCapMult <= 1.0 {
+			rewardCap = cp.RewardCapMult
+		}
+	}
 	r := &Room{
-		players:   make(map[string]int),
-		aiAgents:  make(map[string]*ai.FastBrainAgent),
-		slowBrain: slowBrain,
-		enableLLM: true,
-		rng:       rand.New(rand.NewSource(now.UnixNano())),
-		startedAt: now,
+		players:       make(map[string]int),
+		aiAgents:      make(map[string]*ai.FastBrainAgent),
+		slowBrain:     slowBrain,
+		enableLLM:     enableLLM,
+		enableEaster:  enableEaster,
+		allowDebug:    allowDebug,
+		template:      tplCopy,
+		rewardCapMult: rewardCap,
+		rng:           rand.New(rand.NewSource(now.UnixNano())),
+		startedAt:     now,
 		snap: RoomSnapshot{
 			RoomID:          roomID,
 			MatchID:         fmt.Sprintf("match_%s_%d", roomID, now.Unix()),
@@ -279,7 +306,7 @@ func (r *Room) spawnDefaultPVEEnemiesLocked() {
 		{
 			unit: HexUnit{
 				UnitID: "ai_archer_1", OwnerID: "ai", Team: 2, Name: "赤羽道童射手", Faction: "danxia", Tier: 4,
-				Element: ElemFire, SpriteKey: "unit_danxia_phoenix", IsRanged: true, MoveRange: 3, AttackRange: 6,
+				Element: ElemFire, SpriteKey: "unit_danxia_phoenix", IsRanged: true, MoveRange: 3, AttackRange: 7,
 				StackCount: 6, HPPerUnit: 32, Q: 10, R: 1, HP: 192, MaxHP: 192, Attack: 34, Defense: 15, ResistPct: 0.10, CritRate: 0.12, Alive: true,
 			},
 			pers: ai.PersonalityKiter, fnt: 0.0,
@@ -294,12 +321,38 @@ func (r *Room) spawnDefaultPVEEnemiesLocked() {
 		},
 	}
 	for _, e := range enemies {
-		r.snap.Units = append(r.snap.Units, e.unit)
-		r.aiAgents[e.unit.UnitID] = &ai.FastBrainAgent{
-			UnitID: e.unit.UnitID, IsRanged: e.unit.IsRanged, Personality: e.pers, FeintFreq: e.fnt,
-			Pos: ai.Vec2{X: float64(e.unit.Q), Y: float64(e.unit.R)},
+		u, pers, fnt := r.applyTemplateToEnemyLocked(e.unit, e.pers, e.fnt)
+		r.snap.Units = append(r.snap.Units, u)
+		r.aiAgents[u.UnitID] = &ai.FastBrainAgent{
+			UnitID: u.UnitID, IsRanged: u.IsRanged, Personality: pers, FeintFreq: fnt,
+			Pos: ai.Vec2{X: float64(u.Q), Y: float64(u.R)},
 		}
 	}
+}
+
+func (r *Room) applyTemplateToEnemyLocked(u HexUnit, pers ai.Personality, fnt float64) (HexUnit, ai.Personality, float64) {
+	if r.template == nil {
+		return u, pers, fnt
+	}
+	t := r.template
+	if t.HPMult >= 0.6 && t.HPMult <= 2.5 {
+		u.HPPerUnit = maxInt(10, int(math.Round(float64(u.HPPerUnit)*t.HPMult)))
+	}
+	if t.SpawnRateMult >= 0.5 && t.SpawnRateMult <= 2.0 {
+		u.StackCount = maxInt(1, int(math.Round(float64(u.StackCount)*t.SpawnRateMult)))
+	}
+	u.MaxHP = u.StackCount * u.HPPerUnit
+	u.HP = u.MaxHP
+	if t.SpeedMult >= 0.7 && t.SpeedMult <= 1.5 {
+		u.MoveRange = clampInt(int(math.Round(float64(u.MoveRange)*t.SpeedMult)), 2, 7)
+	}
+	if t.Personality != "" && t.Personality != "balanced" {
+		pers = ai.Personality(t.Personality)
+	}
+	if t.FeintFreq >= 0 && t.FeintFreq <= 1.0 && !u.IsRanged {
+		fnt = t.FeintFreq
+	}
+	return u, pers, fnt
 }
 
 // AddOrReconnectPlayer is idempotent so reconnecting players resume their exact multi-stack state.
@@ -382,26 +435,26 @@ func (r *Room) spawnFactionArmyForPlayerLocked(playerID, displayName string, tea
 	switch faction {
 	case "danxia":
 		specs = []stackSpec{
-			{"", displayName + "·朱雀离火凤", 7, ElemFire, "unit_danxia_phoenix", true, 4, 6, 2, 175, 58, 28, 0.20, baseQ, rowMid},
-			{"_ranged", "火羽道童弩手", 3, ElemFire, "unit_penglai_archer", true, 3, 6, 8, 28, 36, 16, 0.14, backQ, clampInt(rowMid-2, 0, GridHeight-1)},
+			{"", displayName + "·朱雀离火凤", 7, ElemFire, "unit_danxia_phoenix", true, 4, 7, 2, 175, 58, 28, 0.20, baseQ, rowMid},
+			{"_ranged", "火羽道童弩手", 3, ElemFire, "unit_penglai_archer", true, 3, 7, 8, 28, 36, 16, 0.14, backQ, clampInt(rowMid-2, 0, GridHeight-1)},
 			{"_front", "丹炉护法力士", 4, ElemWood, "pet_golden_toad_spring", false, 4, 1, 6, 48, 38, 28, 0.10, baseQ + dirTeam(team), clampInt(rowMid+1, 0, GridHeight-1)},
 		}
 	case "penglai":
 		specs = []stackSpec{
 			{"", displayName + "·沧溟仙君", 7, ElemWater, "hero_spring_caishen", false, 4, 1, 2, 190, 54, 34, 0.16, baseQ, rowMid},
-			{"_ranged", "蓬莱仙鹤弓手", 4, ElemWater, "unit_penglai_archer", true, 3, 6, 8, 30, 40, 18, 0.16, backQ, clampInt(rowMid-2, 0, GridHeight-1)},
+			{"_ranged", "蓬莱仙鹤弓手", 4, ElemWater, "unit_penglai_archer", true, 3, 7, 8, 30, 40, 18, 0.16, backQ, clampInt(rowMid-2, 0, GridHeight-1)},
 			{"_front", "寒玉玄冰卫", 3, ElemMetal, "pet_golden_toad_spring", false, 4, 1, 7, 44, 34, 30, 0.10, baseQ + dirTeam(team), clampInt(rowMid+1, 0, GridHeight-1)},
 		}
 	case "kunlun":
 		specs = []stackSpec{
-			{"", displayName + "·麒麟招财尊", 7, ElemEarth, "boss_nianshou_general", false, 4, 1, 2, 205, 56, 36, 0.20, baseQ, rowMid},
-			{"_ranged", "招财爆竹投石手", 3, ElemFire, "unit_danxia_phoenix", true, 3, 6, 7, 30, 38, 18, 0.15, backQ, clampInt(rowMid-2, 0, GridHeight-1)},
+			{"", displayName + "·麒麟招财尊", 7, ElemEarth, "unit_kunlun_qilin", false, 4, 1, 2, 205, 56, 36, 0.20, baseQ, rowMid},
+			{"_ranged", "招财爆竹投石手", 3, ElemFire, "unit_danxia_phoenix", true, 3, 7, 7, 30, 38, 18, 0.15, backQ, clampInt(rowMid-2, 0, GridHeight-1)},
 			{"_front", "三足金蟾重卫", 4, ElemEarth, "pet_golden_toad_spring", false, 3, 1, 6, 52, 36, 32, 0.12, baseQ + dirTeam(team), clampInt(rowMid+1, 0, GridHeight-1)},
 		}
 	default: // qingyun
 		specs = []stackSpec{
 			{"", displayName + "·太乙剑仙", 6, ElemMetal, "hero_spring_caishen", false, 5, 1, 2, 165, 56, 28, 0.18, baseQ, rowMid},
-			{"_ranged", "竹林飞剑道童", 3, ElemWood, "unit_penglai_archer", true, 3, 6, 8, 28, 38, 16, 0.14, backQ, clampInt(rowMid-2, 0, GridHeight-1)},
+			{"_ranged", "竹林飞剑道童", 3, ElemWood, "unit_penglai_archer", true, 3, 7, 8, 28, 38, 16, 0.14, backQ, clampInt(rowMid-2, 0, GridHeight-1)},
 			{"_front", "招财金蟾福卫", 4, ElemMetal, "pet_golden_toad_spring", false, 4, 1, 6, 46, 36, 28, 0.12, baseQ + dirTeam(team), clampInt(rowMid+1, 0, GridHeight-1)},
 		}
 	}
@@ -454,7 +507,7 @@ func HexDistance(q1, r1, q2, r2 int) int {
 	return (absInt(x1-x2) + absInt(y1-y2) + absInt(z1-z2)) / 2
 }
 
-// ElementMultiplier enforces Wuxing 5-element counter cycle (+20% advantage, -10% disadvantage).
+// ElementMultiplier enforces Wuxing 5-element counter cycle (+15% advantage, -8% disadvantage; Monte Carlo balanced).
 func ElementMultiplier(atk, def Element) float64 {
 	counters := map[Element]Element{
 		ElemMetal: ElemWood,
@@ -464,10 +517,10 @@ func ElementMultiplier(atk, def Element) float64 {
 		ElemFire:  ElemMetal,
 	}
 	if counters[atk] == def {
-		return 1.20
+		return 1.15
 	}
 	if counters[def] == atk {
-		return 0.90
+		return 0.92
 	}
 	return 1.0
 }
@@ -668,15 +721,22 @@ func (r *Room) HandleAction(playerID string, act ClientAction, now time.Time) (R
 		if u == nil || u.OwnerID != playerID || !u.Alive {
 			return RoomSnapshot{}, false, errors.New("invalid or unauthorized unit")
 		}
+		if u.HasMoved || u.HasActed {
+			return RoomSnapshot{}, false, errors.New("unit already moved or acted this round")
+		}
 		if r.isHexOccupiedLocked(act.Q, act.R, u.UnitID) {
 			return RoomSnapshot{}, false, errors.New("target hex occupied")
 		}
 		distHex := HexDistance(u.Q, u.R, act.Q, act.R)
+		if distHex == 0 {
+			return RoomSnapshot{}, false, errors.New("unit is already on target hex")
+		}
 		if u.MoveRange > 0 && distHex > u.MoveRange {
 			return RoomSnapshot{}, false, fmt.Errorf("move distance %d exceeds range %d", distHex, u.MoveRange)
 		}
 		u.Q = act.Q
 		u.R = act.R
+		u.HasMoved = true
 		r.pushEventLocked(BattleEvent{Type: "move", ActorID: u.UnitID, Detail: fmt.Sprintf("%s 移动至 (%d,%d)", u.Name, u.Q, u.R)})
 
 	case "attack", "feint_punish":
@@ -685,8 +745,15 @@ func (r *Room) HandleAction(playerID string, act ClientAction, now time.Time) (R
 		if atk == nil || def == nil || atk.OwnerID != playerID || !atk.Alive || !def.Alive {
 			return RoomSnapshot{}, false, errors.New("invalid attack units")
 		}
+		if atk.HasActed {
+			return RoomSnapshot{}, false, errors.New("unit already acted this round")
+		}
 		if atk.Team == def.Team {
 			return RoomSnapshot{}, false, errors.New("cannot attack allied unit")
+		}
+		atkDist := HexDistance(atk.Q, atk.R, def.Q, def.R)
+		if atkDist > maxInt(atk.AttackRange, 1) {
+			return RoomSnapshot{}, false, fmt.Errorf("target out of attack range (%d > %d)", atkDist, maxInt(atk.AttackRange, 1))
 		}
 		exposed := act.Type == "feint_punish" || (def.ExposedUntilMs > now.UnixMilli())
 		if ag, ok := r.aiAgents[def.UnitID]; ok && ag.IsExposed(now) {
@@ -729,6 +796,9 @@ func (r *Room) HandleAction(playerID string, act ClientAction, now time.Time) (R
 		}
 		if u == nil || u.OwnerID != playerID || !u.Alive {
 			return RoomSnapshot{}, false, errors.New("invalid unit to defend")
+		}
+		if u.HasActed {
+			return RoomSnapshot{}, false, errors.New("unit already acted this round")
 		}
 		u.Defending = true
 		u.HasActed = true
@@ -1014,6 +1084,9 @@ func (r *Room) HandleAction(playerID string, act ClientAction, now time.Time) (R
 		r.pushEventLocked(BattleEvent{Type: "altar_sacrifice", ActorID: playerID, Value: costHP, Detail: "新春祈福祭坛献祭 20% 血量换取高暴击与攻击祝福"})
 
 	case "settle_debug":
+		if !r.allowDebug {
+			return RoomSnapshot{}, false, errors.New("debug actions are disabled in production")
+		}
 		for i := range r.snap.Units {
 			if r.snap.Units[i].Team == 2 {
 				r.snap.Units[i].HP = 0
@@ -1190,6 +1263,36 @@ func (r *Room) PlayerIDs() []string {
 	return out
 }
 
+func (r *Room) PlayerTeam(playerID string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.players[playerID]
+}
+
+func (r *Room) RewardCapMult() float64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.rewardCapMult <= 0 {
+		return 1.0
+	}
+	return r.rewardCapMult
+}
+
+// CheckTurnDeadline auto-advances simultaneous multiplayer turns when the 35s countdown expires.
+func (r *Room) CheckTurnDeadline(now time.Time) (RoomSnapshot, bool, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.snap.Phase == "settled" || len(r.snap.ReadyPlayers) == 0 || r.snap.TurnDeadlineMs <= 0 {
+		return RoomSnapshot{}, false, false
+	}
+	if now.UnixMilli() < r.snap.TurnDeadlineMs {
+		return RoomSnapshot{}, false, false
+	}
+	r.resolveRoundLocked(r.snap.ReadyPlayers[0], now)
+	settled := r.checkWinConditionLocked()
+	return r.cloneSnapshotLocked(), settled, true
+}
+
 func (r *Room) DurationSec() int {
 	d := int(time.Since(r.startedAt).Seconds())
 	if d < 1 {
@@ -1262,6 +1365,7 @@ func (r *Room) resolveRoundLocked(triggerPlayerID string, now time.Time) {
 	}
 	r.runAIRoundTurnLocked(now)
 	for i := range r.snap.Units {
+		r.snap.Units[i].HasMoved = false
 		r.snap.Units[i].HasActed = false
 		r.snap.Units[i].Retaliated = false
 		r.snap.Units[i].Defending = false
@@ -1282,6 +1386,10 @@ func (r *Room) resolveRoundLocked(triggerPlayerID string, now time.Time) {
 	r.snap.Round++
 	if r.snap.FeverRoundsLeft > 0 {
 		r.snap.FeverRoundsLeft--
+	}
+	if r.enableEaster && r.snap.Round%3 == 0 {
+		r.snap.MatchGold += 88
+		r.pushEventLocked(BattleEvent{Type: "easter_redpacket", ActorID: "caishen", Value: 88, Detail: "🧧 趣味彩蛋【财神红包雨】：全队天降 +88 局内金元宝！"})
 	}
 	r.pushEventLocked(BattleEvent{Type: "new_round", ActorID: triggerPlayerID, Value: r.snap.Round, Detail: fmt.Sprintf("全员回合同步完成 → 第 %d 回合，矿脉主城产金 +%d", r.snap.Round, r.snap.GoldPerRound)})
 }
@@ -1322,10 +1430,11 @@ func (r *Room) spawnCampVanguardLocked() {
 		},
 	}
 	for _, e := range vanguard {
-		r.snap.Units = append(r.snap.Units, e.unit)
-		r.aiAgents[e.unit.UnitID] = &ai.FastBrainAgent{
-			UnitID: e.unit.UnitID, IsRanged: e.unit.IsRanged, Personality: e.pers, FeintFreq: e.fnt,
-			Pos: ai.Vec2{X: float64(e.unit.Q), Y: float64(e.unit.R)},
+		u, pers, fnt := r.applyTemplateToEnemyLocked(e.unit, e.pers, e.fnt)
+		r.snap.Units = append(r.snap.Units, u)
+		r.aiAgents[u.UnitID] = &ai.FastBrainAgent{
+			UnitID: u.UnitID, IsRanged: u.IsRanged, Personality: pers, FeintFreq: fnt,
+			Pos: ai.Vec2{X: float64(u.Q), Y: float64(u.R)},
 		}
 	}
 }
